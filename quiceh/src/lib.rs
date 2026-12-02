@@ -14520,6 +14520,7 @@ mod tests {
         assert_eq!(pipe.client.stream_send(8, b"", true), Ok(0));
         // We should have emit(), given the fact that rangebufs are 5 bytes.
         assert_eq!(pipe.advance(), Ok(()));
+        let mut buf = [0; 256];
 
         if crate::PROTOCOL_VERSION == crate::PROTOCOL_VERSION_VREVERSO {
             let (b, len, fin) = pipe.server.stream_peek(8).unwrap();
