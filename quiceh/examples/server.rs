@@ -31,6 +31,7 @@ use std::net;
 
 use std::collections::HashMap;
 
+use quiceh::ConnectionId;
 use ring::rand::*;
 
 const MAX_DATAGRAM_SIZE: usize = 1350;
@@ -171,13 +172,14 @@ fn main() {
             trace!("got packet {:?}", hdr);
 
             let conn_id = ring::hmac::sign(&conn_id_seed, &hdr.dcid);
-            let conn_id = &conn_id.as_ref()[..quiceh::MAX_CONN_ID_LEN];
-            let conn_id = conn_id.to_vec().into();
+            let conn_id = ConnectionId::new_from_slice(
+                &conn_id.as_ref()[..quiceh::MAX_CONN_ID_LEN],
+            );
 
             // Lookup a connection based on the packet's connection ID. If there
             // is no connection matching, create a new one.
-            let client = if !clients.contains_key(&hdr.dcid) &&
-                !clients.contains_key(&conn_id)
+            let client = if !clients.contains_key(&hdr.dcid)
+                && !clients.contains_key(&conn_id)
             {
                 if hdr.ty != quiceh::Type::Initial {
                     error!("Packet is not Initial");

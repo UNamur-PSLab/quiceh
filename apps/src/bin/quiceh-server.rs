@@ -289,19 +289,21 @@ fn main() {
                     trace!("got packet {:?}", hdr);
 
                     let conn_id = if !cfg!(feature = "fuzzing") {
-                        let conn_id = ring::hmac::sign(&conn_id_seed, &hdr.dcid);
-                        let conn_id =
-                            &conn_id.as_ref()[..quiceh::MAX_CONN_ID_LEN];
-                        conn_id.to_vec().into()
+                        let cid = ring::hmac::sign(&conn_id_seed, &hdr.dcid);
+                        let mut conn_id = [0; quiceh::MAX_CONN_ID_LEN];
+                        conn_id.copy_from_slice(
+                            &cid.as_ref()[..quiceh::MAX_CONN_ID_LEN],
+                        );
+                        conn_id
                     } else {
                         // When fuzzing use an all zero connection ID.
-                        [0; quiceh::MAX_CONN_ID_LEN].to_vec().into()
+                        [0; quiceh::MAX_CONN_ID_LEN]
                     };
 
                     // Lookup a connection based on the packet's connection ID. If there
                     // is no connection matching, create a new one.
                     let client = if !clients_ids.contains_key(&hdr.dcid)
-                        && !clients_ids.contains_key(&conn_id)
+                        && !clients_ids.contains_key(&conn_id[..])
                     {
                         if hdr.ty != quiceh::Type::Initial {
                             error!("Packet is not Initial");
@@ -388,7 +390,7 @@ fn main() {
                             scid.copy_from_slice(&hdr.dcid);
                         }
 
-                        let scid = quiceh::ConnectionId::from_vec(scid.to_vec());
+                        let scid = quiceh::ConnectionId::new_from_slice(&scid);
 
                         debug!(
                             "New connection: dcid={:?} scid={:?}",
@@ -451,7 +453,7 @@ fn main() {
                         let cid = match clients_ids.get(&hdr.dcid) {
                             Some(v) => v,
 
-                            None => clients_ids.get(&conn_id).unwrap(),
+                            None => clients_ids.get(&conn_id[..]).unwrap(),
                         };
 
                         clients.get_mut(cid).unwrap()

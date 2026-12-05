@@ -181,15 +181,36 @@ impl Type {
 pub struct ConnectionId<'a>(ConnectionIdInner<'a>);
 
 enum ConnectionIdInner<'a> {
-    Vec(Vec<u8>),
+    Owned {
+        cid: [u8; MAX_CID_LEN as usize],
+        len: u8,
+    },
     Ref(&'a [u8]),
+    // In case the length is unexpected.
+    Box(Box<[u8]>),
 }
 
 impl<'a> ConnectionId<'a> {
     /// Creates a new connection ID from the given vector.
     #[inline]
-    pub const fn from_vec(cid: Vec<u8>) -> Self {
-        Self(ConnectionIdInner::Vec(cid))
+    pub fn from_vec(cid: Vec<u8>) -> Self {
+        Self::new_from_slice(&cid)
+    }
+
+    /// Create a new connection id from a slice.
+    #[inline]
+    pub fn new_from_slice(cid: &[u8]) -> ConnectionId<'static> {
+        if cid.len() > MAX_CID_LEN as usize {
+            return ConnectionId(ConnectionIdInner::Box(cid.into()));
+        }
+        let len = cid.len();
+        let mut buf = [0u8; MAX_CID_LEN as usize];
+        buf[..len].copy_from_slice(cid);
+        let inner = ConnectionIdInner::Owned {
+            cid: buf,
+            len: len as u8,
+        };
+        ConnectionId(inner)
     }
 
     /// Creates a new connection ID from the given slice.
@@ -201,7 +222,13 @@ impl<'a> ConnectionId<'a> {
     /// Returns a new owning connection ID from the given existing one.
     #[inline]
     pub fn into_owned(self) -> ConnectionId<'static> {
-        ConnectionId::from_vec(self.into())
+        match self.0 {
+            ConnectionIdInner::Owned { cid, len } => {
+                ConnectionId(ConnectionIdInner::Owned { cid, len })
+            },
+            ConnectionIdInner::Box(b) => ConnectionId(ConnectionIdInner::Box(b)),
+            ConnectionIdInner::Ref(s) => Self::new_from_slice(s),
+        }
     }
 }
 
@@ -223,8 +250,9 @@ impl<'a> From<ConnectionId<'a>> for Vec<u8> {
     #[inline]
     fn from(id: ConnectionId<'a>) -> Self {
         match id.0 {
-            ConnectionIdInner::Vec(cid) => cid,
+            ConnectionIdInner::Owned { cid, len } => cid[..len as usize].to_vec(),
             ConnectionIdInner::Ref(cid) => cid.to_vec(),
+            ConnectionIdInner::Box(b) => b.to_vec(),
         }
     }
 }
@@ -232,7 +260,16 @@ impl<'a> From<ConnectionId<'a>> for Vec<u8> {
 impl<'a> PartialEq for ConnectionId<'a> {
     #[inline]
     fn eq(&self, other: &Self) -> bool {
-        self.as_ref() == other.as_ref()
+        match (&self.0, &other.0) {
+            (
+                ConnectionIdInner::Owned { cid, len },
+                ConnectionIdInner::Owned {
+                    cid: ocid,
+                    len: olen,
+                },
+            ) => cid == ocid && len == olen,
+            _ => self.as_ref() == other.as_ref(),
+        }
     }
 }
 
@@ -242,8 +279,11 @@ impl<'a> AsRef<[u8]> for ConnectionId<'a> {
     #[inline]
     fn as_ref(&self) -> &[u8] {
         match &self.0 {
-            ConnectionIdInner::Vec(v) => v.as_ref(),
+            ConnectionIdInner::Owned { cid, len } => {
+                cid[..*len as usize].as_ref()
+            },
             ConnectionIdInner::Ref(v) => v,
+            ConnectionIdInner::Box(b) => b.as_ref(),
         }
     }
 }
@@ -261,8 +301,11 @@ impl<'a> std::ops::Deref for ConnectionId<'a> {
     #[inline]
     fn deref(&self) -> &[u8] {
         match &self.0 {
-            ConnectionIdInner::Vec(v) => v.as_ref(),
+            ConnectionIdInner::Owned { cid, len } => {
+                &cid[..*len as usize].as_ref()
+            },
             ConnectionIdInner::Ref(v) => v,
+            ConnectionIdInner::Box(b) => b.as_ref(),
         }
     }
 }
@@ -270,7 +313,16 @@ impl<'a> std::ops::Deref for ConnectionId<'a> {
 impl<'a> Clone for ConnectionId<'a> {
     #[inline]
     fn clone(&self) -> Self {
-        Self::from_vec(self.as_ref().to_vec())
+        match &self.0 {
+            ConnectionIdInner::Owned { cid, len } => {
+                Self(ConnectionIdInner::Owned {
+                    cid: *cid,
+                    len: *len,
+                })
+            },
+            ConnectionIdInner::Box(b) => Self(ConnectionIdInner::Box(b.clone())),
+            ConnectionIdInner::Ref(s) => Self::new_from_slice(s),
+        }
     }
 }
 
@@ -282,6 +334,13 @@ impl<'a> std::fmt::Debug for ConnectionId<'a> {
         }
 
         Ok(())
+    }
+}
+
+impl<'a> std::borrow::Borrow<[u8]> for ConnectionId<'a> {
+    #[inline]
+    fn borrow(&self) -> &[u8] {
+        self.as_ref()
     }
 }
 
@@ -377,7 +436,7 @@ impl<'a> Header<'a> {
 
             return Ok(Header {
                 ty: Type::Short,
-                dcid: dcid.to_vec().into(),
+                dcid: ConnectionId::new_from_slice(dcid.as_ref()),
                 ..Default::default()
             });
         }
@@ -401,13 +460,17 @@ impl<'a> Header<'a> {
         if crate::version_is_supported(version) && dcid_len > MAX_CID_LEN {
             return Err(Error::InvalidPacket);
         }
-        let dcid = b.get_bytes(dcid_len as usize)?.to_vec();
+        let dcid = ConnectionId::new_from_slice(
+            b.get_bytes(dcid_len as usize)?.as_ref(),
+        );
 
         let scid_len = b.get_u8()?;
         if crate::version_is_supported(version) && scid_len > MAX_CID_LEN {
             return Err(Error::InvalidPacket);
         }
-        let scid = b.get_bytes(scid_len as usize)?.to_vec();
+        let scid = ConnectionId::new_from_slice(
+            b.get_bytes(scid_len as usize)?.as_ref(),
+        );
 
         // End of invariants.
 
@@ -448,7 +511,7 @@ impl<'a> Header<'a> {
             ty,
             version,
             dcid: dcid.into(),
-            scid: scid.into(),
+            scid,
             token,
             versions,
             ..Default::default()

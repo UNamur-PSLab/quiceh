@@ -276,7 +276,7 @@ async fn main() {
                         }
 
 
-                        let scid = quiceh::ConnectionId::from_vec(scid.to_vec());
+                        let scid = quiceh::ConnectionId::new_from_slice(&scid);
 
                         debug!("New connection: dcid={:?} scid={:?}", hdr.dcid, scid);
 

@@ -209,8 +209,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     trace!("got packet {:?}", hdr);
 
                     let conn_id = ring::hmac::sign(&conn_id_seed, &hdr.dcid);
-                    let conn_id = &conn_id.as_ref()[..quiceh::MAX_CONN_ID_LEN];
-                    let conn_id = conn_id.to_vec().into();
+                    let conn_id = quiceh::ConnectionId::new_from_slice(&conn_id.as_ref()[..quiceh::MAX_CONN_ID_LEN]);
 
                     let client_sender = if !clients.contains_key(&hdr.dcid) &&
                         !clients.contains_key(&conn_id)
@@ -286,7 +285,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
 
 
-                        let scid = quiceh::ConnectionId::from_vec(scid.to_vec());
+                        let scid = quiceh::ConnectionId::new_from_slice(&scid);
 
                         debug!("New connection: dcid={:?} scid={:?}", hdr.dcid, scid);
 
@@ -482,10 +481,11 @@ async fn handle_client<T: tokio_uring::buf::IoBufMut>(
                     .await;
 
             match res {
-                Ok(v) =>
+                Ok(v) => {
                     if v < total_write {
                         info!("Wrote {} out of {}", v, total_write);
-                    },
+                    }
+                },
                 Err(e) => {
                     if e.kind() == std::io::ErrorKind::WouldBlock {
                         trace!("send() would block");
